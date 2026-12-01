@@ -106,14 +106,14 @@ object ExportManager {
             sb.appendLine("| --- | --- | --- | --- |")
             subjects.forEach { s ->
                 val marksStr = s.marks.joinToString(", ") { it.value.toString() }.ifBlank { "—" }
-                sb.appendLine("| ${s.name} | ${"%.2f".format(s.average)} | ${"%.2f".format(s.weightedAverage)} | $marksStr |")
+                sb.appendLine("| ${s.subject} | ${"%.2f".format(s.getEffectiveAverage(false))} | ${"%.2f".format(s.getEffectiveAverage(true))} | $marksStr |")
             }
         } else {
             sb.appendLine(title)
             sb.appendLine()
             subjects.forEach { s ->
                 val marksStr = s.marks.joinToString(", ") { it.value.toString() }.ifBlank { "нет оценок" }
-                sb.appendLine("${s.name}: ср. ${"%.2f".format(s.average)} (взвеш. ${"%.2f".format(s.weightedAverage)})")
+                sb.appendLine("${s.subject}: ср. ${"%.2f".format(s.getEffectiveAverage(false))} (взвеш. ${"%.2f".format(s.getEffectiveAverage(true))})")
                 sb.appendLine("  Оценки: $marksStr")
             }
         }

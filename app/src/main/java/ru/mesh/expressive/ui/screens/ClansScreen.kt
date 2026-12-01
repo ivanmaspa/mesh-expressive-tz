@@ -60,7 +60,7 @@ fun ClansScreen(
     // Динамический список предметов по классу пользователя + расписанию + оценкам
     val availableSubjects = remember(profile.className, weekSchedule, subjectSummaries) {
         val schedSubjects = weekSchedule.values.flatten().map { it.subject }
-        val markSubjects = subjectSummaries.map { it.name }
+        val markSubjects = subjectSummaries.map { it.subject }
         SubjectCurriculumCatalog.buildSubjectsForStudent(
             className = profile.className,
             scheduleSubjects = schedSubjects,

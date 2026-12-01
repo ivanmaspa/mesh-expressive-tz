@@ -2393,15 +2393,15 @@ class MeshMainViewModel(
 
     private fun computeCurrentAggregateForClan(): Triple<Double, Double, Pair<Int, Map<String, ru.mesh.expressive.data.model.SubjectClanStats>>> {
         val summaries = subjectSummaries.value
-        val allMarks = summaries.flatMap { it.marks }
-        val simpleAvg = if (allMarks.isNotEmpty()) allMarks.map { it.value.toDouble() }.average() else 0.0
+        val allMarks = summaries.flatMap { it.marks }.filter { it.effectiveValue in 2..5 }
+        val simpleAvg = if (allMarks.isNotEmpty()) allMarks.map { it.effectiveValue.toDouble() }.average() else 0.0
         val totalW = allMarks.sumOf { it.weight }
-        val weightedAvg = if (totalW > 0.0) allMarks.sumOf { it.value * it.weight } / totalW else simpleAvg
+        val weightedAvg = if (totalW > 0.0) allMarks.sumOf { it.effectiveValue * it.weight } / totalW else simpleAvg
         val subjectStats = summaries.associate { s ->
-            s.name to ru.mesh.expressive.data.model.SubjectClanStats(
-                subject = s.name,
-                simpleAvg = s.average,
-                weightedAvg = s.weightedAverage,
+            s.subject to ru.mesh.expressive.data.model.SubjectClanStats(
+                subject = s.subject,
+                simpleAvg = s.getEffectiveAverage(false),
+                weightedAvg = s.getEffectiveAverage(true),
                 marksCount = s.marks.size
             )
         }
