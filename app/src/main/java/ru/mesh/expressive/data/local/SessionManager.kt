@@ -1,0 +1,870 @@
+package ru.mesh.expressive.data.local
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.util.Log
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKey
+import com.google.gson.Gson
+import com.google.gson.reflect.TypeToken
+import ru.mesh.expressive.data.model.*
+import ru.mesh.expressive.data.remote.RegionConfig
+import ru.mesh.expressive.data.remote.RegionRegistry
+
+class SessionManager(context: Context) {
+    private val prefs: SharedPreferences = getOrCreateEncryptedPrefs(context.applicationContext)
+    private val gson = Gson()
+
+    companion object {
+        private const val PLAIN_PREFS_NAME = "mesh_expressive_prefs"
+        private const val SECURE_PREFS_NAME = "mesh_expressive_secure_prefs"
+        private const val MIGRATED_KEY = "_migrated_from_plain_prefs"
+
+        @Volatile
+        private var cachedPrefs: SharedPreferences? = null
+
+        private fun getOrCreateEncryptedPrefs(appContext: Context): SharedPreferences {
+            cachedPrefs?.let { return it }
+            return synchronized(this) {
+                cachedPrefs?.let { return@synchronized it }
+                val created = createEncryptedPrefsWithMigration(appContext)
+                cachedPrefs = created
+                created
+            }
+        }
+
+        private fun createEncryptedPrefsWithMigration(appContext: Context): SharedPreferences {
+            val securePrefs = try {
+                openEncryptedPrefs(appContext)
+            } catch (e: Exception) {
+                Log.w("SessionManager", "Keystore error opening EncryptedSharedPreferences, recreating", e)
+                runCatching { appContext.deleteSharedPreferences(SECURE_PREFS_NAME) }
+                try {
+                    openEncryptedPrefs(appContext)
+                } catch (fallbackError: Exception) {
+                    Log.e("SessionManager", "Fallback to plain SharedPreferences", fallbackError)
+                    appContext.getSharedPreferences(PLAIN_PREFS_NAME, Context.MODE_PRIVATE)
+                }
+            }
+
+            if (!securePrefs.getBoolean(MIGRATED_KEY, false)) {
+                migrateFromPlainPrefs(appContext, securePrefs)
+            }
+            return securePrefs
+        }
+
+        private fun openEncryptedPrefs(appContext: Context): SharedPreferences {
+            val masterKey = MasterKey.Builder(appContext)
+                .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+                .build()
+            return EncryptedSharedPreferences.create(
+                appContext,
+                SECURE_PREFS_NAME,
+                masterKey,
+                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+            )
+        }
+
+        @Suppress("UNCHECKED_CAST")
+        private fun migrateFromPlainPrefs(appContext: Context, securePrefs: SharedPreferences) {
+            try {
+                val plainPrefs = appContext.getSharedPreferences(PLAIN_PREFS_NAME, Context.MODE_PRIVATE)
+                val allEntries = plainPrefs.all
+                val editor = securePrefs.edit()
+                if (allEntries.isNotEmpty()) {
+                    for ((key, value) in allEntries) {
+                        when (value) {
+                            is String -> editor.putString(key, value)
+                            is Int -> editor.putInt(key, value)
+                            is Long -> editor.putLong(key, value)
+                            is Float -> editor.putFloat(key, value)
+                            is Boolean -> editor.putBoolean(key, value)
+                            is Set<*> -> editor.putStringSet(key, value as Set<String>)
+                        }
+                    }
+                }
+                editor.putBoolean(MIGRATED_KEY, true)
+                editor.apply()
+                if (allEntries.isNotEmpty()) {
+                    appContext.deleteSharedPreferences(PLAIN_PREFS_NAME)
+                }
+            } catch (e: Exception) {
+                Log.w("SessionManager", "Migration from plain prefs failed", e)
+            }
+        }
+    }
+
+    init {
+        RegionRegistry.setActiveRegion(selectedRegionId, customRegionUrl)
+        RegionRegistry.setCollegeRoleId(collegeRoleId)
+    }
+
+    var selectedRegionId: Int
+        get() = prefs.getInt("selected_region_id", RegionRegistry.REGION_MOSCOW)
+        set(value) {
+            prefs.edit().putInt("selected_region_id", value).apply()
+            RegionRegistry.setActiveRegion(value, customRegionUrl)
+        }
+
+    var bypassVpnForNetwork: Boolean
+        get() = prefs.getBoolean("bypass_vpn_for_network", false)
+        set(value) = prefs.edit().putBoolean("bypass_vpn_for_network", value).apply()
+
+    var customRegionUrl: String?
+        get() = prefs.getString("custom_region_url", null)
+        set(value) {
+            prefs.edit().putString("custom_region_url", value).apply()
+            RegionRegistry.setActiveRegion(selectedRegionId, value)
+        }
+
+    fun getActiveRegion(): RegionConfig {
+        return RegionRegistry.setActiveRegion(selectedRegionId, customRegionUrl)
+    }
+
+    var authToken: String?
+        get() = prefs.getString("auth_token", null)
+        set(value) = prefs.edit().putString("auth_token", value).apply()
+
+    var jwtToken: String?
+        get() = authToken
+        set(value) { authToken = value }
+
+    var oauthClientId: String?
+        get() = prefs.getString("oauth_client_id", null)
+        set(value) = prefs.edit().putString("oauth_client_id", value).apply()
+
+    var oauthClientSecret: String?
+        get() = prefs.getString("oauth_client_secret", null)
+        set(value) = prefs.edit().putString("oauth_client_secret", value).apply()
+
+    var oauthClientIdPo: String?
+        get() = prefs.getString("oauth_client_id_po", null)
+        set(value) = prefs.edit().putString("oauth_client_id_po", value).apply()
+
+    var oauthClientSecretPo: String?
+        get() = prefs.getString("oauth_client_secret_po", null)
+        set(value) = prefs.edit().putString("oauth_client_secret_po", value).apply()
+
+    var oauthClientRegisteredAt: Long
+        get() = prefs.getLong("oauth_client_registered_at", 0L)
+        set(value) = prefs.edit().putLong("oauth_client_registered_at", value).apply()
+
+    var oauthClientRegisteredAtPo: Long
+        get() = prefs.getLong("oauth_client_registered_at_po", 0L)
+        set(value) = prefs.edit().putLong("oauth_client_registered_at_po", value).apply()
+
+    var oauthClientDeviceType: String?
+        get() = prefs.getString("oauth_client_device_type", null)
+        set(value) = prefs.edit().putString("oauth_client_device_type", value).apply()
+
+    var oauthClientDeviceTypePo: String?
+        get() = prefs.getString("oauth_client_device_type_po", null)
+        set(value) = prefs.edit().putString("oauth_client_device_type_po", value).apply()
+
+    var oauthCodeVerifier: String?
+        get() = prefs.getString("oauth_code_verifier", null)
+        set(value) = prefs.edit().putString("oauth_code_verifier", value).apply()
+
+    var oauthState: String?
+        get() = prefs.getString("oauth_state", null)
+        set(value) = prefs.edit().putString("oauth_state", value).apply()
+
+    var mosAccessToken: String?
+        get() = prefs.getString("mos_access_token", null)
+        set(value) = prefs.edit().putString("mos_access_token", value).apply()
+
+    var mosRefreshToken: String?
+        get() = prefs.getString("mos_refresh_token", null)
+        set(value) = prefs.edit().putString("mos_refresh_token", value).apply()
+
+    var meshRefreshToken: String?
+        get() = prefs.getString("mesh_refresh_token", null)
+        set(value) = prefs.edit().putString("mesh_refresh_token", value).apply()
+
+    var epguUserId: String?
+        get() = prefs.getString("epgu_user_id", null)
+        set(value) = prefs.edit().putString("epgu_user_id", value).apply()
+
+    var epguSessionId: String?
+        get() = prefs.getString("epgu_session_id", null)
+        set(value) = prefs.edit().putString("epgu_session_id", value).apply()
+
+    var epguAccessToken: String?
+        get() = prefs.getString("epgu_access_token", null)
+        set(value) = prefs.edit().putString("epgu_access_token", value).apply()
+
+    var epguRefreshToken: String?
+        get() = prefs.getString("epgu_refresh_token", null)
+        set(value) = prefs.edit().putString("epgu_refresh_token", value).apply()
+
+    var epguEntToken: String?
+        get() = prefs.getString("epgu_ent_token", null)
+        set(value) = prefs.edit().putString("epgu_ent_token", value).apply()
+
+    var epguDeviceId: String?
+        get() = prefs.getString("epgu_device_id", null)
+        set(value) = prefs.edit().putString("epgu_device_id", value).apply()
+
+    var epguStudentId: String?
+        get() = prefs.getString("epgu_student_id", null)
+        set(value) = prefs.edit().putString("epgu_student_id", value).apply()
+
+    var epguTimeMarker: String?
+        get() = prefs.getString("epgu_time_marker", null)
+        set(value) = prefs.edit().putString("epgu_time_marker", value).apply()
+
+    var epguClientSecret: String?
+        get() = prefs.getString("epgu_client_secret", null)
+        set(value) = prefs.edit().putString("epgu_client_secret", value).apply()
+
+    var epguRole: String?
+        get() = prefs.getString("epgu_role", null)
+        set(value) = prefs.edit().putString("epgu_role", value).apply()
+
+    var epguMdmId: String?
+        get() = prefs.getString("epgu_mdm_id", null)
+        set(value) = prefs.edit().putString("epgu_mdm_id", value).apply()
+
+    var epguIsCollege: Boolean
+        get() = prefs.getBoolean("epgu_is_college", false)
+        set(value) = prefs.edit().putBoolean("epgu_is_college", value).apply()
+
+    var personId: Long
+        get() = prefs.getLong("person_id", 0L)
+        set(value) = prefs.edit().putLong("person_id", value).apply()
+
+    var profileId: String
+        get() = prefs.getString("profile_id", "") ?: ""
+        set(value) = prefs.edit().putString("profile_id", value).apply()
+
+    var studentId: Long
+        get() = prefs.getLong("student_id", 0L)
+        set(value) = prefs.edit().putLong("student_id", value).apply()
+
+    var classUid: String
+        get() = prefs.getString("class_uid", "") ?: ""
+        set(value) = prefs.edit().putString("class_uid", value).apply()
+
+    var classUnitId: Long
+        get() = prefs.getLong("class_unit_id", 0L)
+        set(value) = prefs.edit().putLong("class_unit_id", value).apply()
+
+    var collegeRoleId: String
+        get() = prefs.getString("college_role_id", "32") ?: "32"
+        set(value) {
+            val normalized = if (value == "2" || value == "1") value else "32"
+            prefs.edit().putString("college_role_id", normalized).apply()
+            RegionRegistry.setCollegeRoleId(normalized)
+        }
+
+    var oauthClientScopeIsCollege: Boolean
+        get() = prefs.getBoolean("oauth_client_is_college", getActiveRegion().isCollege)
+        set(value) = prefs.edit().putBoolean("oauth_client_is_college", value).apply()
+
+    fun clearSessionIdentity(clearProfileId: Boolean = true) {
+        prefs.edit().apply {
+            if (clearProfileId) remove("profile_id")
+            remove("person_id")
+            remove("student_id")
+            remove("class_uid")
+            remove("class_unit_id")
+            remove("college_role_id")
+        }.apply()
+        RegionRegistry.setCollegeRoleId("32")
+    }
+
+    val isLoggedIn: Boolean
+        get() = if (getActiveRegion().isGosuslugiProvider) {
+            !epguSessionId.isNullOrBlank() && !epguAccessToken.isNullOrBlank()
+        } else {
+            !authToken.isNullOrBlank()
+        }
+
+    var infiniteStarsOverride: Boolean
+        get() = prefs.getBoolean("infinite_stars_override", false)
+        set(value) = prefs.edit().putBoolean("infinite_stars_override", value).apply()
+
+    var isMonetEnabled: Boolean
+        get() = prefs.getBoolean("is_monet_enabled", true)
+        set(value) = prefs.edit().putBoolean("is_monet_enabled", value).apply()
+
+    var isCompactSchedule: Boolean
+        get() = prefs.getBoolean("is_compact_schedule", false)
+        set(value) = prefs.edit().putBoolean("is_compact_schedule", value).apply()
+
+    var hideExtraActivities: Boolean
+        get() = prefs.getBoolean("hide_extra_activities", false)
+        set(value) = prefs.edit().putBoolean("hide_extra_activities", value).apply()
+
+    var showWeightedGpa: Boolean
+        get() = prefs.getBoolean("show_weighted_gpa", true)
+        set(value) = prefs.edit().putBoolean("show_weighted_gpa", value).apply()
+
+    var hideCompletedQuests: Boolean
+        get() = prefs.getBoolean("hide_completed_quests", false)
+        set(value) = prefs.edit().putBoolean("hide_completed_quests", value).apply()
+
+    var enableSpringPhysics: Boolean
+        get() = prefs.getBoolean("enable_spring_physics", true)
+        set(value) = prefs.edit().putBoolean("enable_spring_physics", value).apply()
+
+
+    var hideEmptyScheduleDays: Boolean
+        get() = prefs.getBoolean("hide_empty_schedule_days", false)
+        set(value) = prefs.edit().putBoolean("hide_empty_schedule_days", value).apply()
+
+    var gpaTargetScore: Float
+        get() = prefs.getFloat("gpa_target_score", 4.60f)
+        set(value) = prefs.edit().putFloat("gpa_target_score", value).apply()
+
+    var serverRoundingLimit3: Float
+        get() = prefs.getFloat("server_rounding_limit_3", 2.60f)
+        set(value) = prefs.edit().putFloat("server_rounding_limit_3", value).apply()
+
+    var serverRoundingLimit4: Float
+        get() = prefs.getFloat("server_rounding_limit_4", 3.60f)
+        set(value) = prefs.edit().putFloat("server_rounding_limit_4", value).apply()
+
+    var serverRoundingLimit5: Float
+        get() = prefs.getFloat("server_rounding_limit_5", 4.60f)
+        set(value) = prefs.edit().putFloat("server_rounding_limit_5", value).apply()
+
+    var hasServerRoundingLimits: Boolean
+        get() = prefs.getBoolean("has_server_rounding_limits", false)
+        set(value) = prefs.edit().putBoolean("has_server_rounding_limits", value).apply()
+
+    var isManualRoundingOverride: Boolean
+        get() = prefs.getBoolean("is_manual_rounding_override", false)
+        set(value) = prefs.edit().putBoolean("is_manual_rounding_override", value).apply()
+
+    var manualRoundingLimit3: Float
+        get() = prefs.getFloat("manual_rounding_limit_3", 2.60f)
+        set(value) = prefs.edit().putFloat("manual_rounding_limit_3", value).apply()
+
+    var manualRoundingLimit4: Float
+        get() = prefs.getFloat("manual_rounding_limit_4", 3.60f)
+        set(value) = prefs.edit().putFloat("manual_rounding_limit_4", value).apply()
+
+    var manualRoundingLimit5: Float
+        get() = prefs.getFloat("manual_rounding_limit_5", 4.60f)
+        set(value) = prefs.edit().putFloat("manual_rounding_limit_5", value).apply()
+
+    var autoRefreshIntervalMinutes: Int
+        get() = prefs.getInt("auto_refresh_interval_minutes", 15)
+        set(value) = prefs.edit().putInt("auto_refresh_interval_minutes", value).apply()
+
+    var isOnboardingCompleted: Boolean
+        get() = prefs.getBoolean("is_onboarding_completed", false)
+        set(value) = prefs.edit().putBoolean("is_onboarding_completed", value).apply()
+
+    var isAutoUpdatesAndCounterEnabled: Boolean
+        get() = prefs.getBoolean("is_auto_updates_counter_enabled", true)
+        set(value) = prefs.edit().putBoolean("is_auto_updates_counter_enabled", value).apply()
+
+    var dismissedUpdateVersion: String
+        get() = prefs.getString("dismissed_update_version", "") ?: ""
+        set(value) = prefs.edit().putString("dismissed_update_version", value).apply()
+
+    var marksViewMode: String
+        get() = prefs.getString("marks_view_mode", "BY_SUBJECT") ?: "BY_SUBJECT"
+        set(value) = prefs.edit().putString("marks_view_mode", value).apply()
+
+    var startTab: String
+        get() = prefs.getString("start_tab", "DASHBOARD") ?: "DASHBOARD"
+        set(value) = prefs.edit().putString("start_tab", value).apply()
+
+    var hapticFeedbackEnabled: Boolean
+        get() = prefs.getBoolean("haptic_feedback_enabled", true)
+        set(value) = prefs.edit().putBoolean("haptic_feedback_enabled", value).apply()
+
+    var hideCompletedHomework: Boolean
+        get() = prefs.getBoolean("hide_completed_homework", false)
+        set(value) = prefs.edit().putBoolean("hide_completed_homework", value).apply()
+
+    var themeMode: String
+        get() = prefs.getString("theme_mode", "SYSTEM") ?: "SYSTEM"
+        set(value) = prefs.edit().putString("theme_mode", value).apply()
+
+    var isAmoledDark: Boolean
+        get() = prefs.getBoolean("is_amoled_dark", false)
+        set(value) = prefs.edit().putBoolean("is_amoled_dark", value).apply()
+
+    var dockStyle: String
+        get() = prefs.getString("dock_style", "CONNECTED") ?: "CONNECTED"
+        set(value) = prefs.edit().putString("dock_style", value).apply()
+
+    var dockRightAction: String
+        get() = prefs.getString("dock_right_action", "SETTINGS") ?: "SETTINGS"
+        set(value) = prefs.edit().putString("dock_right_action", value).apply()
+
+    var searchPlacement: String
+        get() = prefs.getString("search_placement", "HEADER_LEFT") ?: "HEADER_LEFT"
+        set(value) = prefs.edit().putString("search_placement", value).apply()
+
+    var accentPresetId: String
+        get() {
+            val saved = prefs.getString("accent_preset_id", null)
+            if (!saved.isNullOrBlank()) return saved
+            return if (isMonetEnabled) "MONET" else "MONET"
+        }
+        set(value) = prefs.edit().putString("accent_preset_id", value).apply()
+
+    var customAccentArgb: Int
+        get() = prefs.getInt("custom_accent_argb", 0xFF6750A4.toInt())
+        set(value) = prefs.edit().putInt("custom_accent_argb", value).apply()
+
+    var wallpaperAccentArgb: Int
+        get() = prefs.getInt("wallpaper_accent_argb", 0xFF6750A4.toInt())
+        set(value) = prefs.edit().putInt("wallpaper_accent_argb", value).apply()
+
+    var wallpaperPath: String?
+        get() = prefs.getString("wallpaper_path", null)
+        set(value) {
+            if (value == null) prefs.edit().remove("wallpaper_path").apply()
+            else prefs.edit().putString("wallpaper_path", value).apply()
+        }
+
+    var wallpaperDim: Float
+        get() = prefs.getFloat("wallpaper_dim", 0.35f)
+        set(value) = prefs.edit().putFloat("wallpaper_dim", value).apply()
+
+    var wallpaperBlur: Float
+        get() = prefs.getFloat("wallpaper_blur", 0f)
+        set(value) = prefs.edit().putFloat("wallpaper_blur", value).apply()
+
+    var isTranslucentCards: Boolean
+        get() = prefs.getBoolean("is_translucent_cards", false)
+        set(value) = prefs.edit().putBoolean("is_translucent_cards", value).apply()
+
+    var cardOpacity: Float
+        get() = prefs.getFloat("card_opacity", 0.75f)
+        set(value) = prefs.edit().putFloat("card_opacity", value).apply()
+
+    var dockTabsOrder: String
+        get() = prefs.getString("dock_tabs_order", "DASHBOARD,SCHEDULE,HOMEWORK,MARKS")
+            ?: "DASHBOARD,SCHEDULE,HOMEWORK,MARKS"
+        set(value) = prefs.edit().putString("dock_tabs_order", value).apply()
+
+    var drawerVisibleTabs: String
+        get() = prefs.getString(
+            "drawer_visible_tabs",
+            "MEALS,ATTENDANCE,CLASSMATES,SOFT_SKILLS,PORTFOLIO,GIFTS,RATING,SETTINGS"
+        ) ?: "MEALS,ATTENDANCE,CLASSMATES,SOFT_SKILLS,PORTFOLIO,GIFTS,RATING,SETTINGS"
+        set(value) = prefs.edit().putString("drawer_visible_tabs", value).apply()
+
+    var migratedSoftSkillsDrawerV1: Boolean
+        get() = prefs.getBoolean("migrated_soft_skills_drawer_v1", false)
+        set(value) = prefs.edit().putBoolean("migrated_soft_skills_drawer_v1", value).apply()
+
+    var migratedCollegeDrawerV1: Boolean
+        get() = prefs.getBoolean("migrated_college_drawer_v1", false)
+        set(value) = prefs.edit().putBoolean("migrated_college_drawer_v1", value).apply()
+
+    var studyPeriodMode: String
+        get() = prefs.getString("study_period_mode", "AUTO") ?: "AUTO"
+        set(value) = prefs.edit().putString("study_period_mode", value).apply()
+
+    var isSnowEnabled: Boolean
+        get() = prefs.getBoolean("is_snow_enabled", false)
+        set(value) = prefs.edit().putBoolean("is_snow_enabled", value).apply()
+
+    var snowMode: String
+        get() = prefs.getString("snow_mode", "HEADER") ?: "HEADER"
+        set(value) = prefs.edit().putString("snow_mode", value).apply()
+
+    var snowOverCards: Boolean
+        get() = prefs.getBoolean("snow_over_cards", false)
+        set(value) = prefs.edit().putBoolean("snow_over_cards", value).apply()
+
+    var snowShape: String
+        get() = prefs.getString("snow_shape", "CIRCLE") ?: "CIRCLE"
+        set(value) = prefs.edit().putString("snow_shape", value).apply()
+
+    var snowCustomCount: Int
+        get() = prefs.getInt("snow_custom_count", 60)
+        set(value) = prefs.edit().putInt("snow_custom_count", value).apply()
+
+    var snowCustomSpeed: Float
+        get() = prefs.getFloat("snow_custom_speed", 65f)
+        set(value) = prefs.edit().putFloat("snow_custom_speed", value).apply()
+
+    var snowCustomWind: Float
+        get() = prefs.getFloat("snow_custom_wind", 25f)
+        set(value) = prefs.edit().putFloat("snow_custom_wind", value).apply()
+
+    var snowCustomSize: Float
+        get() = prefs.getFloat("snow_custom_size", 1.0f)
+        set(value) = prefs.edit().putFloat("snow_custom_size", value).apply()
+
+    // ======================== Cache Storage ========================
+
+    private fun saveJson(key: String, value: Any?) {
+        if (value == null) {
+            prefs.edit().remove(key).apply()
+        } else {
+            try {
+                val json = gson.toJson(value)
+                prefs.edit().putString(key, json).apply()
+            } catch (_: Exception) {}
+        }
+    }
+
+    private inline fun <reified T> getJson(key: String): T? {
+        val json = prefs.getString(key, null) ?: return null
+        return try {
+            val type = object : TypeToken<T>() {}.type
+            gson.fromJson<T>(json, type)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    var cachedProfile: StudentProfile?
+        get() = getJson("cached_profile")
+        set(value) = saveJson("cached_profile", value)
+
+    var cachedScheduleToday: List<LessonScheduleItem>?
+        get() {
+            val json = prefs.getString("cached_schedule_today", null) ?: return null
+            return try {
+                val type = object : TypeToken<List<LessonScheduleItem>>() {}.type
+                gson.fromJson(json, type)
+            } catch (_: Exception) {
+                null
+            }
+        }
+        set(value) = saveJson("cached_schedule_today", value)
+
+    var cachedScheduleTomorrow: List<LessonScheduleItem>?
+        get() {
+            val json = prefs.getString("cached_schedule_tomorrow", null) ?: return null
+            return try {
+                val type = object : TypeToken<List<LessonScheduleItem>>() {}.type
+                gson.fromJson(json, type)
+            } catch (_: Exception) {
+                null
+            }
+        }
+        set(value) = saveJson("cached_schedule_tomorrow", value)
+
+    var cachedWeekSchedule: Map<String, List<LessonScheduleItem>>?
+        get() {
+            val json = prefs.getString("cached_week_schedule", null) ?: return null
+            return try {
+                val type = object : TypeToken<Map<String, List<LessonScheduleItem>>>() {}.type
+                gson.fromJson(json, type)
+            } catch (_: Exception) {
+                null
+            }
+        }
+        set(value) = saveJson("cached_week_schedule", value)
+
+    var cachedHomeworkList: List<HomeworkItem>?
+        get() = getJson("cached_homework_list")
+        set(value) = saveJson("cached_homework_list", value)
+
+    var cachedSubjectSummaries: List<SubjectSummary>?
+        get() = getJson("cached_subject_summaries")
+        set(value) = saveJson("cached_subject_summaries", value)
+
+    var cachedGamificationProfile: GamificationProfile?
+        get() = getJson("cached_gamification_profile")
+        set(value) = saveJson("cached_gamification_profile", value)
+
+    var cachedStarLeaders: List<StarLeaderItem>?
+        get() = getJson("cached_star_leaders")
+        set(value) = saveJson("cached_star_leaders", value)
+
+    var cachedClassmates: List<ClassmateItem>?
+        get() = getJson("cached_classmates")
+        set(value) = saveJson("cached_classmates", value)
+
+    var cachedWorks: List<WorkItem>?
+        get() = getJson("cached_works")
+        set(value) = saveJson("cached_works", value)
+
+    var cachedRewards: List<RewardItem>?
+        get() = getJson("cached_rewards")
+        set(value) = saveJson("cached_rewards", value)
+
+    var cachedProfileRewards: List<ProfileRewardItem>?
+        get() = getJson("cached_profile_rewards")
+        set(value) = saveJson("cached_profile_rewards", value)
+
+    var cachedMealsBalance: MealsBalance?
+        get() = getJson("cached_meals_balance")
+        set(value) = saveJson("cached_meals_balance", value)
+
+    var cachedRatingInfo: RatingInfo?
+        get() = getJson("cached_rating_info")
+        set(value) = saveJson("cached_rating_info", value)
+
+    var cachedAcademicClassRanks: List<AcademicClassRankItem>?
+        get() = getJson("cached_academic_ranks")
+        set(value) = saveJson("cached_academic_ranks", value)
+
+    var cachedAttendance: AttendanceSummary?
+        get() = getJson("cached_attendance")
+        set(value) = saveJson("cached_attendance", value)
+
+    var cachedPeriodsSchedules: List<PeriodScheduleItemDTO>?
+        get() = getJson("cached_periods_schedules")
+        set(value) = saveJson("cached_periods_schedules", value)
+
+    var cachedCorePeriods: List<CorePeriodItemDTO>?
+        get() = getJson("cached_core_periods")
+        set(value) = saveJson("cached_core_periods", value)
+
+    var cachedPortfolioAchievements: List<PortfolioAchievementItem>?
+        get() = getJson("cached_portfolio_achievements")
+        set(value) = saveJson("cached_portfolio_achievements", value)
+
+    var cachedPortfolioDiagnostics: List<PortfolioDiagnosticItem>?
+        get() = getJson("cached_portfolio_diagnostics")
+        set(value) = saveJson("cached_portfolio_diagnostics", value)
+
+    var cachedGovExams: List<GovExamItem>?
+        get() = getJson("cached_gov_exams")
+        set(value) = saveJson("cached_gov_exams", value)
+
+    var cachedEgeOgeExams: List<EgeOgeExamDTO>?
+        get() = getJson("cached_ege_oge_exams")
+        set(value) = saveJson("cached_ege_oge_exams", value)
+
+    var cachedCollegeStudentCard: ru.mesh.expressive.data.remote.StudentCardDTO?
+        get() = getJson("cached_college_student_card")
+        set(value) = saveJson("cached_college_student_card", value)
+
+    var cachedCollegeStudentCardQr: ru.mesh.expressive.data.remote.StudentCardQrDTO?
+        get() = getJson("cached_college_student_card_qr")
+        set(value) = saveJson("cached_college_student_card_qr", value)
+
+    var cachedCollegeAttestations: Map<String, ru.mesh.expressive.data.remote.AttestationResponseDTO>?
+        get() = getJson("cached_college_attestations")
+        set(value) = saveJson("cached_college_attestations", value)
+
+    // --- Настройки уведомлений об оценках ---
+    var marksNotifyEnabled: Boolean
+        get() = prefs.getBoolean("marks_notify_enabled", false)
+        set(value) = prefs.edit().putBoolean("marks_notify_enabled", value).apply()
+
+    var marksNotifyNew: Boolean
+        get() = prefs.getBoolean("marks_notify_new", true)
+        set(value) = prefs.edit().putBoolean("marks_notify_new", value).apply()
+
+    var marksNotifyChanged: Boolean
+        get() = prefs.getBoolean("marks_notify_changed", true)
+        set(value) = prefs.edit().putBoolean("marks_notify_changed", value).apply()
+
+    var marksNotifyPoint: Boolean
+        get() = prefs.getBoolean("marks_notify_point", true)
+        set(value) = prefs.edit().putBoolean("marks_notify_point", value).apply()
+
+    var marksNotifyPointExpiring: Boolean
+        get() = prefs.getBoolean("marks_notify_point_expiring", true)
+        set(value) = prefs.edit().putBoolean("marks_notify_point_expiring", value).apply()
+
+    var marksNotifyFinal: Boolean
+        get() = prefs.getBoolean("marks_notify_final", true)
+        set(value) = prefs.edit().putBoolean("marks_notify_final", value).apply()
+
+    var marksNotifyBirthdays: Boolean
+        get() = prefs.getBoolean("marks_notify_birthdays", true)
+        set(value) = prefs.edit().putBoolean("marks_notify_birthdays", value).apply()
+
+    var marksNotifyValues: Set<Int>
+        get() {
+            val raw = prefs.getString("marks_notify_values", "2,3,4,5") ?: "2,3,4,5"
+            return raw.split(",").mapNotNull { it.trim().toIntOrNull() }.toSet()
+        }
+        set(value) {
+            prefs.edit().putString("marks_notify_values", value.sorted().joinToString(",")).apply()
+        }
+
+    var marksNotifyShowDetails: Boolean
+        get() = prefs.getBoolean("marks_notify_show_details", true)
+        set(value) = prefs.edit().putBoolean("marks_notify_show_details", value).apply()
+
+    var marksNotifyShowGpaDelta: Boolean
+        get() = prefs.getBoolean("marks_notify_show_gpa_delta", true)
+        set(value) = prefs.edit().putBoolean("marks_notify_show_gpa_delta", value).apply()
+
+    var marksNotifyQuietHours: Boolean
+        get() = prefs.getBoolean("marks_notify_quiet_hours", true)
+        set(value) = prefs.edit().putBoolean("marks_notify_quiet_hours", value).apply()
+
+    var marksNotifyIntervalMin: Int
+        get() = prefs.getInt("marks_notify_interval_min", 5)
+        set(value) = prefs.edit().putInt("marks_notify_interval_min", value).apply()
+
+    var marksNotifySeenIds: Set<String>
+        get() = prefs.getStringSet("marks_notify_seen_ids", emptySet()) ?: emptySet()
+        set(value) {
+            val trimmed = value.toList().takeLast(200).toSet()
+            prefs.edit().putStringSet("marks_notify_seen_ids", trimmed).apply()
+        }
+
+    var marksNotifyBaselineInitialized: Boolean
+        get() = prefs.getBoolean("marks_notify_baseline_init", false)
+        set(value) = prefs.edit().putBoolean("marks_notify_baseline_init", value).apply()
+
+    var marksNotifyLastExpiringDate: String?
+        get() = prefs.getString("marks_notify_last_expiring_date", null)
+        set(value) = prefs.edit().putString("marks_notify_last_expiring_date", value).apply()
+
+    var marksNotifyLastBirthdayDate: String?
+        get() = prefs.getString("marks_notify_last_birthday_date", null)
+        set(value) = prefs.edit().putString("marks_notify_last_birthday_date", value).apply()
+
+    // --- Liquid Glass ("AUTO" = авто на Snapdragon 8 Gen 1+, "ON", "OFF"; на Apple всегда выкл) ---
+    var liquidGlassMode: String
+        get() = prefs.getString("liquid_glass_mode", "AUTO") ?: "AUTO"
+        set(value) = prefs.edit().putString("liquid_glass_mode", value).apply()
+
+    // --- Локальный ИИ (опционально, по умолчанию выключен) ---
+    var isLocalLlmEnabled: Boolean
+        get() = prefs.getBoolean("local_llm_enabled", false)
+        set(value) = prefs.edit().putBoolean("local_llm_enabled", value).apply()
+
+    var activeLlmModelFile: String?
+        get() = prefs.getString("active_llm_model_file", null)
+        set(value) = prefs.edit().putString("active_llm_model_file", value).apply()
+
+    var llmContextTokens: Int
+        get() = prefs.getInt("llm_context_tokens", 2048).coerceIn(2048, 4096)
+        set(value) = prefs.edit().putInt("llm_context_tokens", value.coerceIn(2048, 4096)).apply()
+
+    var customPromptTemplatesJson: String
+        get() = prefs.getString("custom_prompt_templates_json", "[]") ?: "[]"
+        set(value) = prefs.edit().putString("custom_prompt_templates_json", value).apply()
+
+    // --- Фильтр подгрупп и снимки расписания для замен ---
+    private fun profileScopeKey(base: String): String {
+        val pid = prefs.getString("profile_id", null)?.takeIf { it.isNotBlank() } ?: "default"
+        return "${base}_$pid"
+    }
+
+    var hiddenSubgroupKeywords: Set<String>
+        get() = prefs.getStringSet(profileScopeKey("hidden_subgroups"), emptySet()) ?: emptySet()
+        set(value) = prefs.edit().putStringSet(profileScopeKey("hidden_subgroups"), value).apply()
+
+    var previousScheduleSnapshotJson: String?
+        get() = prefs.getString(profileScopeKey("prev_schedule_snapshot"), null)
+        set(value) = prefs.edit().putString(profileScopeKey("prev_schedule_snapshot"), value).apply()
+
+    // --- Децентрализованные кланы города (изолированно по профилю) ---
+    var currentClanJson: String?
+        get() = prefs.getString(profileScopeKey("clan_info_json"), null)
+        set(value) = prefs.edit().putString(profileScopeKey("clan_info_json"), value).apply()
+
+    var clanBackgroundSyncEnabled: Boolean
+        get() = prefs.getBoolean(profileScopeKey("clan_bg_sync"), true)
+        set(value) = prefs.edit().putBoolean(profileScopeKey("clan_bg_sync"), value).apply()
+
+    var clanWifiOnlySync: Boolean
+        get() = prefs.getBoolean(profileScopeKey("clan_wifi_only"), true)
+        set(value) = prefs.edit().putBoolean(profileScopeKey("clan_wifi_only"), value).apply()
+
+    var clanShareMetricsConsent: Boolean
+        get() = prefs.getBoolean(profileScopeKey("clan_share_consent"), true)
+        set(value) = prefs.edit().putBoolean(profileScopeKey("clan_share_consent"), value).apply()
+
+    var lastSuccessfulSyncTimestamp: Long
+        get() = prefs.getLong(profileScopeKey("last_successful_sync_ts"), 0L)
+        set(value) = prefs.edit().putLong(profileScopeKey("last_successful_sync_ts"), value).apply()
+
+    fun logout() {
+        prefs.edit()
+            .remove("auth_token")
+            .remove("profile_id")
+            .remove("person_id")
+            .remove("student_id")
+            .remove("class_uid")
+            .remove("class_unit_id")
+            .remove("college_role_id")
+            .remove("mos_access_token")
+            .remove("mos_refresh_token")
+            .remove("mesh_refresh_token")
+            .remove("oauth_client_is_college")
+            .remove("oauth_code_verifier")
+            .remove("oauth_state")
+            .remove("epgu_user_id")
+            .remove("epgu_session_id")
+            .remove("epgu_access_token")
+            .remove("epgu_refresh_token")
+            .remove("epgu_ent_token")
+            .remove("epgu_device_id")
+            .remove("epgu_student_id")
+            .remove("epgu_time_marker")
+            .remove("epgu_client_secret")
+            .remove("epgu_role")
+            .remove("epgu_mdm_id")
+            .remove("epgu_is_college")
+            .apply()
+        RegionRegistry.setCollegeRoleId("32")
+        clearCache()
+    }
+
+    fun clearCache() {
+        prefs.edit()
+            .remove("cached_profile")
+            .remove("cached_schedule_today")
+            .remove("cached_schedule_tomorrow")
+            .remove("cached_week_schedule")
+            .remove("cached_homework_list")
+            .remove("cached_subject_summaries")
+            .remove("cached_gamification_profile")
+            .remove("cached_star_leaders")
+            .remove("cached_classmates")
+            .remove("cached_works")
+            .remove("cached_rewards")
+            .remove("cached_profile_rewards")
+            .remove("cached_meals_balance")
+            .remove("cached_rating_info")
+            .remove("cached_academic_ranks")
+            .remove("cached_attendance")
+            .remove("cached_periods_schedules")
+            .remove("cached_core_periods")
+            .remove("cached_portfolio_achievements")
+            .remove("cached_portfolio_diagnostics")
+            .remove("cached_gov_exams")
+            .remove("cached_ege_oge_exams")
+            .remove("cached_college_student_card")
+            .remove("cached_college_student_card_qr")
+            .remove("cached_college_attestations")
+            .remove("marks_notify_seen_ids")
+            .remove("marks_notify_baseline_init")
+            .remove("marks_notify_last_expiring_date")
+            .remove("marks_notify_last_birthday_date")
+            .remove("has_server_rounding_limits")
+            .remove("server_rounding_limit_3")
+            .remove("server_rounding_limit_4")
+            .remove("server_rounding_limit_5")
+            .apply()
+    }
+
+    fun exportAllEntries(): Map<String, *> = prefs.all
+
+    @Suppress("UNCHECKED_CAST")
+    fun replaceAllEntries(entries: Map<String, *>) {
+        val editor = prefs.edit().clear()
+        editor.putBoolean(MIGRATED_KEY, true)
+        for ((key, value) in entries) {
+            if (key == MIGRATED_KEY) continue
+            when (value) {
+                is String -> editor.putString(key, value)
+                is Int -> editor.putInt(key, value)
+                is Long -> editor.putLong(key, value)
+                is Float -> editor.putFloat(key, value)
+                is Boolean -> editor.putBoolean(key, value)
+                is Set<*> -> editor.putStringSet(key, value as Set<String>)
+            }
+        }
+        editor.commit()
+    }
+
+    fun clear() {
+        prefs.edit().clear().apply()
+    }
+}

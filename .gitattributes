@@ -1,0 +1,19 @@
+# Exclude all files in decompiled directory from GitHub language stats
+decompiled/* linguist-vendored linguist-generated -linguist-detectable linguist-detectable=false
+decompiled/** linguist-vendored linguist-generated -linguist-detectable linguist-detectable=false
+decompiled/dnevnik_decompiled.js linguist-vendored linguist-generated -linguist-detectable linguist-detectable=false
+decompiled/dnevnik_strings.txt linguist-vendored linguist-generated -linguist-detectable linguist-detectable=false
+decompiled/mesh_reverse_engineering_report.md linguist-documentation
+
+# Exclude any JS or bundle files repository-wide
+*.js linguist-vendored linguist-generated -linguist-detectable linguist-detectable=false
+*.bundle linguist-vendored linguist-generated -linguist-detectable linguist-detectable=false
+*.bundle.js linguist-vendored linguist-generated -linguist-detectable linguist-detectable=false
+
+# Exclude APK directory
+apk/* linguist-vendored -linguist-detectable linguist-detectable=false
+apk/** linguist-vendored -linguist-detectable linguist-detectable=false
+
+# Prioritize Kotlin
+*.kt linguist-detectable
+*.kts linguist-detectable
