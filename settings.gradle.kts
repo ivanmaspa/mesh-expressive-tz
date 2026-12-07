@@ -12,6 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-
-rootProject.name = "MeshExpressive"
+rootProject.name = "MySchoolClient"
 include(":app")
