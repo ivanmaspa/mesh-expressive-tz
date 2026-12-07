@@ -1,0 +1,3 @@
+[submodule "MESHFOSS"]
+	path = MESHFOSS
+	url = https://github.com/fourtexec/MESHFOSS.git

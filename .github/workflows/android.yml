@@ -2,30 +2,44 @@ name: Android CI
 
 on:
   push:
-    branches: [ "myschool-new-client" ]
+    branches: ["myschool-new-client"]
   pull_request:
-    branches: [ "myschool-new-client" ]
+    branches: ["myschool-new-client"]
   workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: recursive
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: "8.7"
       - uses: android-actions/setup-android@v3
         with:
-          packages: "platform-tools platforms;android-34 build-tools;34.0.0"
-      - name: Build debug APK
-        run: gradle :app:assembleDebug
+          packages: "platforms;android-37.1 build-tools;37.0.0"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Run MESHFOSS unit tests
+        working-directory: MESHFOSS
+        run: ./gradlew --no-daemon --warning-mode all testDebugUnitTest
+      - name: Build MESHFOSS debug APK
+        working-directory: MESHFOSS
+        run: ./gradlew --no-daemon --warning-mode all assembleDebug
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: myschool-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          name: meshfoss-myschool-debug-apk
+          path: MESHFOSS/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
